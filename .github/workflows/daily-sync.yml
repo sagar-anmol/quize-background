@@ -27,7 +27,7 @@ jobs:
       - name: Execute Daily Stateful Scraper
         env:
           # Change this link parameter to match your production domain endpoint (e.g. https://rabbitstream.vercel.app)
-          APP_URL: "https://your-production-app-url.com"
+          APP_URL: "https://www.modhub.eu.org"
           MONGODB_URI: ${{ secrets.MONGODB_URI }}
           ADMIN_ID: ${{ secrets.ADMIN_ID }}
           ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
