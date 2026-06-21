@@ -17,7 +17,6 @@ def get_db_safely(client):
     try:
         return client.get_default_database()
     except Exception:
-        # Hardcoded fallback destination database name space
         return client["current_affairs_quiz"]
 
 def get_target_date_strings():
@@ -64,6 +63,11 @@ def generate_admin_token(admin_id, password, secret):
     return hmac.new(secret.encode('utf-8'), message, hashlib.sha256).hexdigest()
 
 def scrape_and_publish():
+    """
+    Executes a single day's scraping cycle.
+    Returns True if a day was successfully scraped and committed.
+    Returns False if it hits an empty page, 404, or an error.
+    """
     app_url = os.getenv("APP_URL", "http://localhost:3000")
     admin_id = os.getenv("ADMIN_ID")
     admin_password = os.getenv("ADMIN_PASSWORD")
@@ -79,28 +83,33 @@ def scrape_and_publish():
     print(f"Attempting synchronization pass for date string row: {url_date}")
     print(f"Targeting external IndiaBIX endpoint link: {target_url}")
     
-    # Execute extraction connection requests
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    response = requests.get(target_url, headers=headers)
+    try:
+        response = requests.get(target_url, headers=headers)
+    except Exception as e:
+        print(f"❌ Network Error connecting to IndiaBIX: {e}")
+        return False
     
-    # Gracefully back out if IndiaBIX has not posted updates yet
     if response.status_code == 404:
-        print(f"⏸ Stop: 404 Target Not Found. IndiaBIX has not published data for {url_date} yet. Will retry this date tomorrow.")
-        return
+        print(f"⏸ Stop: 404 Target Not Found. IndiaBIX has not published data for {url_date} yet.")
+        return False
         
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except Exception as e:
+        print(f"❌ HTTP Error: {e}")
+        return False
     
-    # Structural string parsing content checks to guard against placeholder pages
     if "No questions found" in response.text or "Exercise :" not in response.text:
-        print(f"⏸ Stop: Empty layout template page validation hit for {url_date}. Standing down.")
-        return
+        print(f"⏸ Stop: Empty layout template page validation hit for {url_date}. Breaking loop.")
+        return False
 
     soup = BeautifulSoup(response.text, 'lxml')
     containers = soup.find_all('div', class_='bix-div-container')
     
     if not containers:
         print(f"⏸ Stop: Failed parsing layout tokens or structure matching fields for {url_date}.")
-        return
+        return False
         
     questions_list = []
     answer_map = {'A': 0, 'B': 1, 'C': 2, 'D': 3}
@@ -145,7 +154,6 @@ def scrape_and_publish():
         except Exception:
             continue
 
-    # Final matching JSON schema payload construction
     payload = {
         "id": f"quiz_{url_date.replace('-', '_')}",
         "title": title_date,
@@ -157,7 +165,6 @@ def scrape_and_publish():
         "questions": questions_list
     }
     
-    # Post directly to your Next.js application endpoint loop
     token = generate_admin_token(admin_id, admin_password, admin_secret)
     api_endpoint = f"{app_url.rstrip('/')}/api/sets"
     
@@ -167,13 +174,31 @@ def scrape_and_publish():
     }
     
     print(f"Posting generated payload mapping blocks directly to endpoint: {api_endpoint}")
-    api_response = requests.post(api_endpoint, json=payload, headers=api_headers)
-    print(f"Server Routing Response Status: {api_response.status_code} - {api_response.text}")
-    
-    if api_response.status_code == 200:
-        update_db_tracker(url_date)
-    else:
-        print("❌ Sync halted: The API endpoint rejected the payload structure.")
+    try:
+        api_response = requests.post(api_endpoint, json=payload, headers=api_headers)
+        print(f"Server Routing Response Status: {api_response.status_code} - {api_response.text}")
+        
+        if api_response.status_code == 200:
+            update_db_tracker(url_date)
+            return True
+        else:
+            print("❌ Sync halted: The API endpoint rejected the payload structure.")
+            return False
+    except Exception as e:
+        print(f"❌ Failed to communicate with your Next.js API: {e}")
+        return False
 
 if __name__ == "__main__":
-    scrape_and_publish()
+    # Updated to process up to 222 days in a single run safely
+    MAX_RUNS = 222
+    print(f"🚀 Starting Stateful Catch-Up Loop (Target: Up to {MAX_RUNS} days) 🚀")
+    
+    for iteration in range(MAX_RUNS):
+        print(f"\n=================== CYCLE {iteration + 1} OF {MAX_RUNS} ===================")
+        success = scrape_and_publish()
+        
+        if not success:
+            print(f"\n⏸ Loop halted at cycle {iteration + 1}. Either catch-up completed or an obstacle was encountered.")
+            break
+            
+    print("\n🏁 Scraper process sequence finalized.")
