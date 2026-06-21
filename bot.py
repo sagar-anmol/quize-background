@@ -9,6 +9,17 @@ from datetime import datetime, timedelta
 from bs4 import BeautifulSoup
 from pymongo import MongoClient
 
+def get_db_safely(client):
+    """
+    Safely retrieves the database instance.
+    Defaults to your specific 'current_affairs_quiz' database space.
+    """
+    try:
+        return client.get_default_database()
+    except Exception:
+        # Hardcoded fallback destination database name space
+        return client["current_affairs_quiz"]
+
 def get_target_date_strings():
     mongo_uri = os.getenv("MONGODB_URI")
     if not mongo_uri:
@@ -16,18 +27,16 @@ def get_target_date_strings():
         sys.exit(1)
         
     client = MongoClient(mongo_uri)
-    db = client.get_default_database()
+    db = get_db_safely(client)
     meta_collection = db["scraper_metadata"]
 
     # 1. Fetch tracking state marker from Atlas
     record = meta_collection.find_one({"_id": "last_run"})
     if not record:
-        # UPDATED: Set initial baseline coordinate to Jan 1, 2026
-        # The script will increment this by 1 day and pick up starting from 2026-01-02.
-        # To strictly scrape 2026-01-01 on the first run, initialize as 2025-12-31.
+        # Initial baseline coordinate setup parameter anchor (Jan 1, 2026)
         last_date_str = "2025-12-31"
         meta_collection.insert_one({"_id": "last_run", "date": last_date_str})
-        print(f"Initialized scraper metadata document with baseline anchor: {last_date_str}")
+        print(f"Initialized scraper metadata tracking document with baseline anchor: {last_date_str}")
     else:
         last_date_str = record["date"]
 
@@ -44,7 +53,8 @@ def get_target_date_strings():
 def update_db_tracker(url_date):
     mongo_uri = os.getenv("MONGODB_URI")
     client = MongoClient(mongo_uri)
-    db = client.get_default_database()
+    db = get_db_safely(client)
+    
     db["scraper_metadata"].update_one({"_id": "last_run"}, {"$set": {"date": url_date}})
     client.close()
     print(f"State successfully incremented to: {url_date} in MongoDB cluster metadata.")
@@ -69,15 +79,18 @@ def scrape_and_publish():
     print(f"Attempting synchronization pass for date string row: {url_date}")
     print(f"Targeting external IndiaBIX endpoint link: {target_url}")
     
+    # Execute extraction connection requests
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     response = requests.get(target_url, headers=headers)
     
+    # Gracefully back out if IndiaBIX has not posted updates yet
     if response.status_code == 404:
         print(f"⏸ Stop: 404 Target Not Found. IndiaBIX has not published data for {url_date} yet. Will retry this date tomorrow.")
         return
         
     response.raise_for_status()
     
+    # Structural string parsing content checks to guard against placeholder pages
     if "No questions found" in response.text or "Exercise :" not in response.text:
         print(f"⏸ Stop: Empty layout template page validation hit for {url_date}. Standing down.")
         return
@@ -132,6 +145,7 @@ def scrape_and_publish():
         except Exception:
             continue
 
+    # Final matching JSON schema payload construction
     payload = {
         "id": f"quiz_{url_date.replace('-', '_')}",
         "title": title_date,
@@ -143,6 +157,7 @@ def scrape_and_publish():
         "questions": questions_list
     }
     
+    # Post directly to your Next.js application endpoint loop
     token = generate_admin_token(admin_id, admin_password, admin_secret)
     api_endpoint = f"{app_url.rstrip('/')}/api/sets"
     
