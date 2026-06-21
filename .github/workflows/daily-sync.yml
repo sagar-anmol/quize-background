@@ -1,0 +1,36 @@
+name: Daily Current Affairs Auto-Sync Scraper
+
+on:
+  schedule:
+    # Trigger at exactly 10:00 PM IST (which evaluates to 4:30 PM UTC)
+    - cron: '30 16 * * *'
+  workflow_dispatch: # Keeps manual pipeline testing override enabled
+
+jobs:
+  scrape-and-publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository files
+        uses: actions/checkout@v4
+
+      - name: Set up Python runtime environment
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install extraction pipeline dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install beautifulsoup4 requests lxml pymongo
+
+      - name: Execute Daily Stateful Scraper
+        env:
+          # Change this link parameter to match your production domain endpoint (e.g. https://rabbitstream.vercel.app)
+          APP_URL: "https://your-production-app-url.com"
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          ADMIN_ID: ${{ secrets.ADMIN_ID }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          ADMIN_SESSION_SECRET: ${{ secrets.ADMIN_SESSION_SECRET }}
+        # POINTED TO YOUR bot.py FILE HERE
+        run: python bot.py
